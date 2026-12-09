@@ -327,6 +327,88 @@ class SheetsService:
         except Exception as e:
             logger.error(f"Error al agregar filas a {nombre_hoja}: {e}")
             raise
+
+    def reemplazar_filas_por_cedulas(
+        self,
+        nombre_hoja: str,
+        cedulas: List[str],
+        filas_nuevas: List[List[Any]],
+    ):
+        """Reemplaza las filas de las cédulas indicadas y conserva las demás."""
+        cedulas_objetivo = {limpiar_cedula(cedula) for cedula in cedulas if limpiar_cedula(cedula)}
+        if not cedulas_objetivo:
+            raise ValueError("Se requiere al menos una cédula para reemplazar filas.")
+
+        try:
+            hoja = self.obtener_hoja(nombre_hoja)
+            valores = hoja.get_all_values()
+            if not valores:
+                raise ValueError(f"La hoja '{nombre_hoja}' no tiene encabezados.")
+
+            encabezados = [str(valor).strip().casefold() for valor in valores[0]]
+            if "cedula" not in encabezados:
+                raise ValueError(f"La hoja '{nombre_hoja}' no tiene una columna 'Cedula'.")
+            indice_cedula = encabezados.index("cedula")
+
+            filas_a_eliminar = []
+            for numero_fila, fila in enumerate(valores[1:], start=2):
+                if indice_cedula < len(fila) and limpiar_cedula(fila[indice_cedula]) in cedulas_objetivo:
+                    filas_a_eliminar.append(numero_fila)
+
+            filas_sanitizadas = [
+                [sanitizar_valor_hoja(valor) for valor in fila]
+                for fila in filas_nuevas
+            ]
+
+            rangos = []
+            for numero_fila in filas_a_eliminar:
+                if rangos and numero_fila == rangos[-1][1] + 1:
+                    rangos[-1][1] = numero_fila
+                else:
+                    rangos.append([numero_fila, numero_fila])
+
+            solicitudes = [
+                {
+                    "deleteDimension": {
+                        "range": {
+                            "sheetId": hoja.id,
+                            "dimension": "ROWS",
+                            "startIndex": inicio - 1,
+                            "endIndex": fin,
+                        }
+                    }
+                }
+                for inicio, fin in reversed(rangos)
+            ]
+            if filas_sanitizadas:
+                solicitudes.append({
+                    "appendCells": {
+                        "sheetId": hoja.id,
+                        "rows": [
+                            {
+                                "values": [
+                                    {"userEnteredValue": {"stringValue": valor}}
+                                    for valor in fila
+                                ]
+                            }
+                            for fila in filas_sanitizadas
+                        ],
+                        "fields": "userEnteredValue",
+                    }
+                })
+
+            if solicitudes:
+                hoja.spreadsheet.batch_update({"requests": solicitudes})
+
+            logger.info(
+                "Reemplazadas filas de %s cédulas en '%s' (%s filas nuevas)",
+                len(cedulas_objetivo),
+                nombre_hoja,
+                len(filas_sanitizadas),
+            )
+        except Exception as e:
+            logger.error(f"Error al reemplazar filas por cédula en {nombre_hoja}: {e}")
+            raise
     
     def obtener_todos_los_valores(self, nombre_hoja: str) -> List[List[Any]]:
         """

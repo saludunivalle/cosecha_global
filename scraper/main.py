@@ -41,6 +41,7 @@ from scraper.services.period_manager import PeriodManager
 from scraper.utils.helpers import (
     validar_cedula,
     limpiar_cedula,
+    seleccionar_cedulas_por_escuela,
     formatear_nombre_completo,
 )
 
@@ -366,7 +367,8 @@ def agrupar_actividades_por_periodo(actividades: List[Dict[str, Any]]) -> Dict[s
 def escribir_actividades_en_hojas(
     sheets_service: SheetsService,
     actividades_por_periodo: Dict[str, List[Dict[str, Any]]],
-    logger: logging.Logger
+    logger: logging.Logger,
+    cedulas_a_reemplazar: Optional[List[str]] = None,
 ):
     """
     Escribe actividades agrupadas por período en las hojas correspondientes.
@@ -472,14 +474,20 @@ def escribir_actividades_en_hojas(
                 
                 filas.append(row_data)
 
-            if not filas:
+            if not filas and not cedulas_a_reemplazar:
                 logger.warning(f"No hay filas válidas para escribir en período {periodo_label}")
                 continue
             
-            # Escribir en batch a la hoja del período
             nombre_hoja = periodo_label
-            sheets_service.agregar_filas(nombre_hoja, filas)
-            
+            if cedulas_a_reemplazar is not None:
+                sheets_service.reemplazar_filas_por_cedulas(
+                    nombre_hoja,
+                    cedulas_a_reemplazar,
+                    filas,
+                )
+            else:
+                sheets_service.agregar_filas(nombre_hoja, filas)
+
             logger.debug(f"✓ {len(filas)} filas escritas en hoja '{nombre_hoja}'")
             
         except Exception as e:
@@ -494,7 +502,8 @@ def flujo_completo(
     target_sheet_url: Optional[str] = None,
     target_period: Optional[str] = None,
     delay_entre_cedulas: float = 1.0,
-    max_cedulas: Optional[int] = None
+    max_cedulas: Optional[int] = None,
+    escuela: Optional[str] = None,
 ):
     """
     Flujo completo de scraping para un período específico:
@@ -514,9 +523,11 @@ def flujo_completo(
         target_period: Período a procesar (None = usar TARGET_PERIOD de variable de entorno)
         delay_entre_cedulas: Delay entre cédulas en segundos (default: 1.0)
         max_cedulas: Máximo número de cédulas a procesar (None = procesar todas)
+        escuela: Escuela a actualizar (None = actualizar el período completo)
     """
     logger = logging.getLogger(__name__)
     inicio_total = time.time()
+    escuela = escuela.strip() if escuela and escuela.strip() else None
     
     logger.info("="*80)
     logger.info("INICIANDO FLUJO COMPLETO DE SCRAPING")
@@ -581,15 +592,6 @@ def flujo_completo(
             estadisticas['cedulas_leidas'] = len(cedulas)
             logger.info(f"✓ {len(cedulas)} cédulas encontradas")
             
-            # Limitar número de cédulas si se especificó max_cedulas
-            if max_cedulas and max_cedulas > 0:
-                cedulas_originales = len(cedulas)
-                cedulas = cedulas[:max_cedulas]
-                logger.warning(
-                    f"⚠️  LÍMITE APLICADO: Procesando {len(cedulas)} de {cedulas_originales} cédulas "
-                    f"(max_cedulas={max_cedulas})"
-                )
-            
             if not cedulas:
                 raise ValueError(f"No se encontraron cédulas en la hoja '{source_worksheet}'")
             
@@ -617,11 +619,13 @@ def flujo_completo(
             if target_sheet_url:
                 period_manager.prepare_single_period_sheet(
                     sheet_url=target_sheet_url,
-                    period=target_period
+                    period=target_period,
+                    preservar_datos=bool(escuela),
                 )
             else:
                 period_manager.prepare_single_period_sheet(
-                    period=target_period
+                    period=target_period,
+                    preservar_datos=bool(escuela),
                 )
             logger.info(f"✓ Hoja del período {target_period} preparada")
         except Exception as e:
@@ -629,6 +633,23 @@ def flujo_completo(
             logger.error(error_msg, exc_info=True)
             errores_criticos.append(error_msg)
             raise
+
+        if escuela:
+            filas_destino = sheets_service.obtener_todos_los_valores(target_period)
+            cedulas = seleccionar_cedulas_por_escuela(cedulas, filas_destino, escuela)
+            logger.info(
+                "Actualización parcial para '%s': %s cédulas encontradas",
+                escuela,
+                len(cedulas),
+            )
+
+        if max_cedulas and max_cedulas > 0:
+            cedulas_originales = len(cedulas)
+            cedulas = cedulas[:max_cedulas]
+            logger.warning(
+                f"⚠️  LÍMITE APLICADO: Procesando {len(cedulas)} de {cedulas_originales} cédulas "
+                f"(max_cedulas={max_cedulas})"
+            )
         
         # 5. Obtener ID del período objetivo
         logger.info(f"\n[PASO 5/7] Obteniendo ID del período {target_period}...")
@@ -661,12 +682,12 @@ def flujo_completo(
         # 6. Scrapear cada cédula para el período objetivo (con soporte de checkpoint)
         logger.info(f"\n[PASO 6/7] Scrapeando {len(cedulas)} cédulas para período {target_period}...")
         
-        # Archivo de checkpoint (por período)
+        # Los checkpoints globales no deben saltarse cédulas en una actualización parcial.
         checkpoint_file = f"checkpoint_{target_period.replace('-', '_')}.json"
         
         # Cargar cédulas ya procesadas si existe checkpoint
         cedulas_procesadas: List[str] = []
-        if os.path.exists(checkpoint_file):
+        if not escuela and os.path.exists(checkpoint_file):
             try:
                 with open(checkpoint_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -676,7 +697,11 @@ def flujo_completo(
                 logger.warning(f"⚠️ No se pudo cargar checkpoint '{checkpoint_file}': {e}")
         
         # Filtrar pendientes respetando max_cedulas aplicado antes
-        cedulas_pendientes = [c for c in cedulas if limpiar_cedula(c) not in cedulas_procesadas]
+        cedulas_pendientes = (
+            cedulas
+            if escuela
+            else [c for c in cedulas if limpiar_cedula(c) not in cedulas_procesadas]
+        )
         total_cedulas = len(cedulas)
         total_pendientes = len(cedulas_pendientes)
         
@@ -688,6 +713,7 @@ def flujo_completo(
         
         # Acumulador de actividades para el período
         actividades_periodo: List[Dict[str, Any]] = []
+        cedulas_actualizadas: List[str] = []
         errores_cedulas: List[str] = []
         
         if not cedulas_pendientes:
@@ -741,7 +767,8 @@ def flujo_completo(
                     
                     # Marcar como procesada y guardar checkpoint cada 100
                     cedulas_procesadas.append(cedula_limpia)
-                    if len(cedulas_procesadas) % 100 == 0:
+                    cedulas_actualizadas.append(cedula_limpia)
+                    if not escuela and len(cedulas_procesadas) % 100 == 0:
                         try:
                             with open(checkpoint_file, "w", encoding="utf-8") as f:
                                 json.dump(
@@ -772,36 +799,38 @@ def flujo_completo(
                     time.sleep(delay_entre_cedulas)
         
         # Guardar checkpoint final
-        try:
-            with open(checkpoint_file, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "cedulas_procesadas": cedulas_procesadas,
-                        "timestamp": datetime.now().isoformat(),
-                        "periodo": target_period,
-                        "total_cedulas": total_cedulas,
-                    },
-                    f,
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            logger.info(f"✅ Checkpoint final guardado: {len(cedulas_procesadas)} cédulas procesadas en total")
-        except Exception as e:
-            logger.warning(f"⚠️ No se pudo guardar checkpoint final '{checkpoint_file}': {e}")
+        if not escuela:
+            try:
+                with open(checkpoint_file, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {
+                            "cedulas_procesadas": cedulas_procesadas,
+                            "timestamp": datetime.now().isoformat(),
+                            "periodo": target_period,
+                            "total_cedulas": total_cedulas,
+                        },
+                        f,
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                logger.info(f"✅ Checkpoint final guardado: {len(cedulas_procesadas)} cédulas procesadas en total")
+            except Exception as e:
+                logger.warning(f"⚠️ No se pudo guardar checkpoint final '{checkpoint_file}': {e}")
         
         logger.info(f"\n✓ Scraping completado: {estadisticas['cedulas_procesadas']} exitosas, {estadisticas['cedulas_con_error']} con errores")
         
         # 7. Escribir datos en batch
         logger.info(f"\n[PASO 7/7] Escribiendo datos en hoja del período {target_period}...")
         
-        if not actividades_periodo:
+        if not actividades_periodo and not (escuela and cedulas_actualizadas):
             logger.warning("⚠️ No hay actividades para escribir")
         else:
             try:
                 escribir_actividades_en_hojas(
                     sheets_service,
                     {target_period: actividades_periodo},
-                    logger
+                    logger,
+                    cedulas_a_reemplazar=cedulas_actualizadas if escuela else None,
                 )
                 logger.info(f"✓ Período {target_period}: {len(actividades_periodo)} actividades escritas")
             except Exception as e:
@@ -928,6 +957,13 @@ def main():
         default=None,
         help='Máximo número de cédulas a procesar (default: None, procesa todas)'
     )
+
+    parser.add_argument(
+        '--escuela',
+        type=str,
+        default=None,
+        help='Escuela a actualizar en la hoja destino (default: actualiza todo el período)'
+    )
     
     # Argumentos para modo individual
     parser.add_argument(
@@ -983,7 +1019,8 @@ def main():
                 target_sheet_url=args.target_sheet_url,
                 target_period=args.target_period,
                 delay_entre_cedulas=args.delay_cedulas,
-                max_cedulas=args.max_cedulas
+                max_cedulas=args.max_cedulas,
+                escuela=args.escuela,
             )
             
             if not resultado['exito']:

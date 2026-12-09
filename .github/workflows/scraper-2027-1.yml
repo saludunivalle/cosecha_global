@@ -21,6 +21,11 @@ on:
         description: "Delay entre cédulas (segundos)"
         required: false
         default: "1.0"
+      escuela:
+        description: "Escuela a actualizar (vacío = período completo)"
+        required: false
+        type: string
+        default: ""
 jobs:
   scrape:
     runs-on: ubuntu-latest
@@ -188,6 +193,7 @@ jobs:
           # Cookies opcionales (si están configuradas)
           COOKIE_PHPSESSID: ${{ secrets.COOKIE_PHPSESSID || '' }}
           COOKIE_ASIGACAD: ${{ secrets.COOKIE_ASIGACAD || '' }}
+          SCRAPER_SCHOOL: ${{ inputs.escuela || '' }}
         run: |
           set -e  # Salir en caso de error
 
@@ -195,6 +201,7 @@ jobs:
           echo "   Período objetivo: $TARGET_PERIOD"
           echo "   Hoja fuente: ${{ inputs.source_worksheet || '2027-1' }}"
           echo "   Columna: ${{ inputs.source_column || 'D' }}"
+          echo "   Escuela: ${SCRAPER_SCHOOL:-Todas}"
 
           python main.py \
             --modo completo \
@@ -203,6 +210,7 @@ jobs:
             --target-period "$TARGET_PERIOD" \
             --source-worksheet "${{ inputs.source_worksheet || '2027-1' }}" \
             --source-column "${{ inputs.source_column || 'D' }}" \
+            --escuela "${SCRAPER_SCHOOL:-}" \
             --delay-cedulas ${{ inputs.delay_cedulas || '1.0' }} \
         continue-on-error: true
         id: scrape_run

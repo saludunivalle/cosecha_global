@@ -269,6 +269,64 @@ def limpiar_escuela(escuela: str) -> str:
     return escuela_normalizada
 
 
+def seleccionar_cedulas_por_escuela(
+    cedulas_fuente: List[str],
+    filas_destino: List[List[str]],
+    escuela: str,
+) -> List[str]:
+    """Selecciona cédulas de la fuente cuya escuela actual aparece en destino."""
+    if not escuela or not escuela.strip():
+        return [limpiar_cedula(cedula) for cedula in cedulas_fuente if limpiar_cedula(cedula)]
+
+    if not filas_destino:
+        raise ValueError("La hoja destino está vacía; no hay escuelas para seleccionar.")
+
+    encabezados = [str(valor).strip().casefold() for valor in filas_destino[0]]
+    try:
+        indice_cedula = encabezados.index("cedula")
+        indice_escuela = encabezados.index("escuela")
+    except ValueError as exc:
+        raise ValueError(
+            "La hoja destino debe tener columnas 'Cedula' y 'Escuela' para filtrar por escuela."
+        ) from exc
+
+    cedulas_por_escuela: Dict[str, set] = {}
+    nombres_escuelas: Dict[str, str] = {}
+    for fila in filas_destino[1:]:
+        if max(indice_cedula, indice_escuela) >= len(fila):
+            continue
+        cedula = limpiar_cedula(fila[indice_cedula])
+        nombre_escuela = limpiar_escuela(fila[indice_escuela])
+        if cedula and nombre_escuela:
+            clave_escuela = nombre_escuela.casefold()
+            cedulas_por_escuela.setdefault(clave_escuela, set()).add(cedula)
+            nombres_escuelas.setdefault(clave_escuela, nombre_escuela)
+
+    escuela_normalizada = limpiar_escuela(escuela)
+    clave_seleccionada = escuela_normalizada.casefold()
+    if clave_seleccionada not in cedulas_por_escuela:
+        disponibles = ", ".join(sorted(nombres_escuelas.values())) or "(ninguna)"
+        raise ValueError(
+            f"No se encontró la escuela '{escuela}'. Escuelas disponibles: {disponibles}"
+        )
+
+    cedulas_objetivo = cedulas_por_escuela[clave_seleccionada]
+    seleccionadas: List[str] = []
+    vistas = set()
+    for valor in cedulas_fuente:
+        cedula = limpiar_cedula(valor)
+        if cedula and cedula in cedulas_objetivo and cedula not in vistas:
+            seleccionadas.append(cedula)
+            vistas.add(cedula)
+
+    if not seleccionadas:
+        raise ValueError(
+            f"No hay cédulas de la hoja fuente asociadas a la escuela '{nombres_escuelas[clave_seleccionada]}'."
+        )
+
+    return seleccionadas
+
+
 def determinar_escuela_desde_departamento(departamento: str) -> str:
     """
     Determina la escuela correcta basándose en el departamento.

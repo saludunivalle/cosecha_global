@@ -261,7 +261,12 @@ class PeriodManager:
         
         return target_period
     
-    def prepare_single_period_sheet(self, sheet_url: Optional[str] = None, period: str = None):
+    def prepare_single_period_sheet(
+        self,
+        sheet_url: Optional[str] = None,
+        period: str = None,
+        preservar_datos: bool = False,
+    ):
         """
         Prepara la hoja de un período específico en Google Sheets.
         
@@ -347,7 +352,8 @@ class PeriodManager:
             try:
                 worksheet = spreadsheet.worksheet(nombre_hoja)
                 hoja_existe = True
-                logger.info(f"Hoja '{nombre_hoja}' existe, limpiando datos (manteniendo headers)")
+                accion = "preservando datos" if preservar_datos else "limpiando datos"
+                logger.info(f"Hoja '{nombre_hoja}' existe, {accion} (manteniendo headers)")
             except gspread.exceptions.WorksheetNotFound:
                 hoja_existe = False
                 logger.info(f"Hoja '{nombre_hoja}' no existe, será creada")
@@ -362,10 +368,7 @@ class PeriodManager:
                         # Verificar si la primera fila tiene headers
                         primera_fila = todos_valores[0]
                         
-                        # Limpiar todas las filas excepto la primera
-                        # Usar batch_clear en lugar de delete_rows para evitar el error
-                        # "cannot delete all non-frozen rows"
-                        if len(todos_valores) > 1:
+                        if len(todos_valores) > 1 and not preservar_datos:
                             # Calcular rango a limpiar (desde fila 2 hasta el final)
                             ultima_fila = len(todos_valores)
                             # Usar batch_clear para limpiar el contenido sin eliminar filas
@@ -391,6 +394,11 @@ class PeriodManager:
                         
                         # Si los headers no coinciden, actualizarlos
                         if headers_existentes != headers_esperados:
+                            if preservar_datos:
+                                raise ValueError(
+                                    f"Los encabezados de la hoja '{nombre_hoja}' no coinciden; "
+                                    "no se actualizarán para evitar desalinear los datos existentes."
+                                )
                             logger.info(f"Actualizando headers en hoja '{nombre_hoja}'")
                             # Actualizar la primera fila con los headers correctos
                             worksheet.update('A1', [headers])
@@ -403,6 +411,8 @@ class PeriodManager:
                 
                 except Exception as e:
                     logger.warning(f"Error al limpiar hoja '{nombre_hoja}': {e}")
+                    if preservar_datos:
+                        raise
                     # Si falla la limpieza, intentar actualizar solo los headers
                     try:
                         worksheet.update('A1', [headers])
