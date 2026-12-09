@@ -1,10 +1,10 @@
 name: Scraper - Periodo 2027-1
 
 on:
-  # Ejecutar automáticamente a las 3:00 AM hora Colombia (UTC-5) todos los días
-  # Colombia UTC-5, entonces 3:00 AM COT = 8:00 AM UTC
+  # Ejecutar automáticamente una vez al día a las 3:00 AM hora Colombia (UTC-5)
+  # 3:00 AM COT = 8:00 AM UTC
   schedule:
-    - cron: "0 8,11,14,17,20,23,2,5 * * *"
+    - cron: "0 8 * * *"
 
   # Permite ejecución manual desde GitHub Actions UI
   workflow_dispatch:
