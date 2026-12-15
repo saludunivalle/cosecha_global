@@ -22,10 +22,19 @@ on:
         required: false
         default: "1.0"
       escuela:
-        description: "Escuela a actualizar (vacío = período completo)"
-        required: false
-        type: string
-        default: ""
+        description: "Escuela a actualizar"
+        required: true
+        type: choice
+        options:
+          - "Todas (período completo)"
+          - "Medicina"
+          - "Bacteriología Y Lab. Clínico"
+          - "Rehabilitación Humana"
+          - "Odontología"
+          - "Ciencias Básicas"
+          - "Salud Pública"
+          - "Enfermería"
+        default: "Todas (período completo)"
 jobs:
   scrape:
     runs-on: ubuntu-latest
@@ -196,6 +205,10 @@ jobs:
           SCRAPER_SCHOOL: ${{ inputs.escuela || '' }}
         run: |
           set -e  # Salir en caso de error
+
+          if [ "$SCRAPER_SCHOOL" = "Todas (período completo)" ]; then
+            SCRAPER_SCHOOL=""
+          fi
 
           echo "🚀 Iniciando scraper para período 2027-1..."
           echo "   Período objetivo: $TARGET_PERIOD"
